@@ -1,0 +1,86 @@
+# ============================================================
+#  DonnieInforms — .gitignore raíz
+#  Estructura:
+#    Informator-Scrapper-BotAndPage/  (Python bot)
+#    Informator-Scrapper-Page/        (FastAPI backend + React frontend)
+# ============================================================
+
+
+# ─── PYTHON (Bot) ───────────────────────────────────────────
+
+# Entornos virtuales
+Informator-Scrapper-BotAndPage/venv/
+Informator-Scrapper-BotAndPage/.env
+Informator-Scrapper-BotAndPage/.env.local
+Informator-Scrapper-BotAndPage/.env.*.local
+
+# Cache Python
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+
+# Config sensible del bot
+Informator-Scrapper-BotAndPage/src/bot/config.yaml
+Informator-Scrapper-BotAndPage/config/config.yaml
+Informator-Scrapper-BotAndPage/config/keys.yaml
+
+# Datos descargados y procesados
+Informator-Scrapper-BotAndPage/data/raw/
+Informator-Scrapper-BotAndPage/data/processed/
+Informator-Scrapper-BotAndPage/data/summaries/
+
+# Logs del bot
+Informator-Scrapper-BotAndPage/logs/
+Informator-Scrapper-BotAndPage/*.log
+
+# Bases de datos locales
+**/*.db
+**/*.sqlite3
+
+# Archivos de prueba
+Informator-Scrapper-BotAndPage/test.py
+
+
+# ─── NODE / FRONTEND ────────────────────────────────────────
+
+# Dependencias
+Informator-Scrapper-Page/frontend/node_modules/
+
+# Build output Vite
+Informator-Scrapper-Page/frontend/dist/
+Informator-Scrapper-Page/frontend/.vite/
+
+# Variables de entorno frontend
+Informator-Scrapper-Page/frontend/.env
+Informator-Scrapper-Page/frontend/.env.local
+Informator-Scrapper-Page/frontend/.env.production
+
+# Logs npm
+Informator-Scrapper-Page/frontend/npm-debug.log*
+
+
+# ─── BACKEND (FastAPI) ──────────────────────────────────────
+
+Informator-Scrapper-Page/backend/.env
+Informator-Scrapper-Page/backend/.env.local
+
+
+# ─── ARCHIVOS COMPRIMIDOS ───────────────────────────────────
+
+*.rar
+*.zip
+
+
+# ─── IDEs y editores ────────────────────────────────────────
+
+.vscode/
+.idea/
+*.sublime-workspace
+*.sublime-project
+
+
+# ─── SISTEMA OPERATIVO ──────────────────────────────────────
+
+.DS_Store
+Thumbs.db

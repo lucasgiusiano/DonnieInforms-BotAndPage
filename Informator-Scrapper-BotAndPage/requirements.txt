@@ -1,0 +1,17 @@
+# Web scraping
+requests==2.32.5
+beautifulsoup4==4.13.5
+
+# Bot de Twitter
+tweepy==4.16.0
+
+# Groq API
+groq
+
+# PostgreSQL
+psycopg2-binary==2.9.9
+
+# Utilidades
+schedule==1.2.2
+PyYAML==6.0.3
+python-dotenv==1.0.1
