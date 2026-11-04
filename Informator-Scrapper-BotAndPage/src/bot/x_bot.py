@@ -1,6 +1,19 @@
+"""
+x_bot.py — Bot de X (Twitter) para DonnieInforms.
+
+Publica en rotación:
+  1. Leyes aprobadas (tabla summaries)
+  2. Proyectos en trámite con resumen (tabla proyectos)
+  3. Noticias del parlamento (tabla noticias)
+
+Límite: 500 posts/mes. Corre diariamente a las 12PM.
+"""
+
 import logging
 import yaml
 import os
+import smtplib
+from email.mime.text import MIMEText
 from time import sleep
 from random import uniform
 from tweepy import Client, TweepyException
@@ -19,21 +32,72 @@ from database.database import (
     init_monthly_stats,
     get_posts_made_this_month,
     increment_posts_made,
+    get_connection,
+    contar_pendientes,
 )
 
+SITE_URL = os.getenv("SITE_URL", "https://donnieinforms.com.uy")
+PANEL_URL = os.getenv("PANEL_URL", "https://panel.donnieinforms.com.uy")
+MAX_MONTHLY_POSTS = 500
+
+# Si es "false", el bot no intenta publicar vía API — deja todo pendiente
+# (posted=FALSE / publicado=FALSE, que ya es el estado por defecto) para
+# publicar manualmente desde el panel. Volver a "true" reactiva la API.
+X_API_ENABLED = os.getenv("X_API_ENABLED", "true").lower() == "true"
+
+
+def _cuerpo_pendientes(pendientes):
+    return (
+        f"Leyes: {pendientes['leyes']}\n"
+        f"Proyectos: {pendientes['proyectos']}\n"
+        f"Noticias: {pendientes['noticias']}\n\n"
+        f"Publicalos desde el panel:\n{PANEL_URL}"
+    )
+
+
+# ─── ALERTA DE EMAIL ──────────────────────────────────────
+
+class SaldoAgotadoError(Exception):
+    pass
+
+
+def enviar_alerta_email(asunto, cuerpo):
+    """Manda un email de alerta via Gmail SMTP."""
+    gmail_user = os.getenv("GMAIL_USER")
+    gmail_password = os.getenv("GMAIL_APP_PASSWORD")
+
+    if not gmail_user or not gmail_password:
+        logging.warning("⚠️ GMAIL_USER o GMAIL_APP_PASSWORD no configurados. No se puede enviar alerta.")
+        return
+
+    try:
+        msg = MIMEText(cuerpo, "plain", "utf-8")
+        msg["Subject"] = asunto
+        msg["From"] = gmail_user
+        msg["To"] = gmail_user
+
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+            server.login(gmail_user, gmail_password)
+            server.sendmail(gmail_user, gmail_user, msg.as_string())
+
+        logging.info(f"📧 Alerta enviada a {gmail_user}")
+    except Exception as e:
+        logging.error(f"❌ Error enviando alerta email: {e}")
+
+
+# ─── CONFIG ───────────────────────────────────────────────
 
 def load_config():
     env_cfg = {
         "twitter": {
-            "api_key": os.getenv("API_KEY"),
-            "api_secret": os.getenv("API_SECRET"),
-            "access_token": os.getenv("ACCESS_TOKEN"),
-            "access_token_secret": os.getenv("ACCESS_TOKEN_SECRET"),
-            "bearer_token": os.getenv("BEARER_TOKEN"),
-            "sandbox": os.getenv("SANDBOX", "false").lower() == "true",
+            "api_key":            os.getenv("API_KEY"),
+            "api_secret":         os.getenv("API_SECRET"),
+            "access_token":       os.getenv("ACCESS_TOKEN"),
+            "access_token_secret":os.getenv("ACCESS_TOKEN_SECRET"),
+            "bearer_token":       os.getenv("BEARER_TOKEN"),
+            "sandbox":            os.getenv("SANDBOX", "false").lower() == "true",
         }
     }
-
     if all(v for k, v in env_cfg["twitter"].items() if k != "sandbox"):
         logging.info("🌍 Usando credenciales desde variables de entorno.")
         return env_cfg
@@ -60,86 +124,222 @@ def get_twitter_client(cfg):
     )
 
 
-def formatear_tweet(text, url, summary_id=None):
-    """
-    Formatea el tweet final con el resumen y el link.
-    Si hay summary_id, usa el link de la página propia.
-    Si no, usa la URL de IMPO como fallback.
-    """
-    SITE_URL = os.getenv("SITE_URL", "https://donnieinforms.lucasgiusiano.uy")
-    
-    if summary_id:
-        link = f"{SITE_URL}/ley/{summary_id}"
-    elif url:
-        link = url
-    else:
-        return text
-    
-    return f"{text}\n\n🔗 {link}"
-
-
-def post_to_x(client, text, url, summary_id=None, sandbox=False):
-    tweet = formatear_tweet(text, url, summary_id=summary_id)
+def post_to_x(client, texto, sandbox=False):
+    """Publica un tweet. Retorna True si tuvo éxito.
+    Lanza SaldoAgotadoError si la cuenta no tiene créditos (402/403 spend cap)."""
+    if len(texto) > 280:
+        texto = texto[:277] + "..."
 
     if sandbox:
-        logging.info(f"[SANDBOX] Tweet simulado ({len(tweet)} chars):\n{tweet}")
+        logging.info(f"[SANDBOX] Tweet simulado ({len(texto)} chars):\n{texto}")
         return True
     try:
-        response = client.create_tweet(text=tweet, user_auth=True)
-        logging.info(f"✅ Publicado en X. Tweet ID: {response.data['id']}")
+        response = client.create_tweet(text=texto, user_auth=True)
+        logging.info(f"✅ Publicado. Tweet ID: {response.data['id']}")
         return True
     except TweepyException as e:
+        error_str = str(e)
         logging.error(f"❌ Error al publicar: {e}")
 
-        if hasattr(e, "response") and e.response is not None:
-            logging.error(f"Status code: {e.response.status_code}")
-            logging.error(f"Response text: {e.response.text}")
+        if "402" in error_str or ("403" in error_str and "spend cap" in error_str):
+            raise SaldoAgotadoError(error_str)
 
-        if "429" in str(e):
+        if "429" in error_str:
             logging.warning("⚠️ Rate limit. Esperando 15 minutos...")
             sleep(60 * 15)
 
         return False
 
 
-def run_bot():
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
-    )
+# ─── LEYES ────────────────────────────────────────────────
 
-    cfg = load_config()
-    logging.info(f"API_KEY cargada: {bool(cfg['twitter'].get('api_key'))}")
-    logging.info(f"API_SECRET cargada: {bool(cfg['twitter'].get('api_secret'))}")
-    logging.info(f"ACCESS_TOKEN cargado: {bool(cfg['twitter'].get('access_token'))}")
-    logging.info(f"ACCESS_TOKEN_SECRET cargado: {bool(cfg['twitter'].get('access_token_secret'))}")
-    logging.info(f"BEARER_TOKEN cargado: {bool(cfg['twitter'].get('bearer_token'))}")
-    sandbox = cfg["twitter"].get("sandbox", False)
-    client = get_twitter_client(cfg)
-
-    init_db()
-    init_monthly_stats()
-
-    posts_made = get_posts_made_this_month()
-    MAX_MONTHLY_POSTS = 500
-    logging.info(f"📅 Publicaciones este mes: {posts_made}/{MAX_MONTHLY_POSTS}")
-
-    # get_pending_summaries ahora devuelve (id, text, url)
+def publicar_leyes(client, sandbox, posts_made):
     summaries = get_pending_summaries()
-    logging.info(f"📋 {len(summaries)} resúmenes pendientes.")
+    logging.info(f"📋 {len(summaries)} leyes pendientes.")
 
     for summary_id, text, url in summaries:
         if posts_made >= MAX_MONTHLY_POSTS:
-            logging.warning("⚠️ Límite mensual alcanzado. Deteniendo bot.")
             break
-
-        success = post_to_x(client, text, url, summary_id=summary_id, sandbox=sandbox)
+        link = f"{SITE_URL}/ley/{summary_id}"
+        tweet = f"{text}\n\n{link}"
+        success = post_to_x(client, tweet, sandbox)
         if success:
             mark_as_posted(summary_id)
             increment_posts_made()
             posts_made += 1
             sleep(uniform(3, 7))
 
-    logging.info("🏁 Publicación completada.")
+    return posts_made
+
+
+# ─── PROYECTOS ────────────────────────────────────────────
+
+def get_proyectos_pendientes():
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT id, titulo, resumen_tweet, url_parlamento
+        FROM proyectos
+        WHERE publicado = FALSE
+          AND resumen_tweet IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT 3
+        """
+    )
+    rows = cursor.fetchall()
+    cursor.close()
+    conn.close()
+    return rows
+
+
+def marcar_proyecto_publicado(proyecto_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE proyectos SET publicado = TRUE WHERE id = %s", (proyecto_id,)
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+
+def publicar_proyectos(client, sandbox, posts_made):
+    proyectos = get_proyectos_pendientes()
+    logging.info(f"📋 {len(proyectos)} proyectos pendientes.")
+
+    for proyecto_id, titulo, resumen_tweet, url_parlamento in proyectos:
+        if posts_made >= MAX_MONTHLY_POSTS:
+            break
+
+        link = f"{SITE_URL}/proyecto/{proyecto_id}"
+        tweet = f"📋 PROYECTO EN TRÁMITE\n\n{resumen_tweet}\n\n{link}"
+
+        success = post_to_x(client, tweet, sandbox)
+        if success:
+            marcar_proyecto_publicado(proyecto_id)
+            increment_posts_made()
+            posts_made += 1
+            sleep(uniform(3, 7))
+
+    return posts_made
+
+
+# ─── NOTICIAS ─────────────────────────────────────────────
+
+def get_noticias_pendientes():
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT id, titulo, resumen, url_original
+        FROM noticias
+        WHERE (publicado = FALSE OR publicado IS NULL)
+          AND resumen IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT 3
+        """
+    )
+    rows = cursor.fetchall()
+    cursor.close()
+    conn.close()
+    return rows
+
+
+def marcar_noticia_publicada(noticia_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE noticias SET publicado = TRUE WHERE id = %s", (noticia_id,)
+    )
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+
+def publicar_noticias(client, sandbox, posts_made):
+    noticias = get_noticias_pendientes()
+    logging.info(f"📋 {len(noticias)} noticias pendientes.")
+
+    for noticia_id, titulo, resumen, url_original in noticias:
+        if posts_made >= MAX_MONTHLY_POSTS:
+            break
+
+        max_resumen = 280 - len(titulo) - 33
+        if max_resumen < 20:
+            max_resumen = 20
+        resumen_corto = resumen[:max_resumen].rstrip() if len(resumen) > max_resumen else resumen
+        tweet = f"📰 {titulo}\n\n{resumen_corto}\n\n{url_original}"
+        success = post_to_x(client, tweet, sandbox)
+        if success:
+            marcar_noticia_publicada(noticia_id)
+            increment_posts_made()
+            posts_made += 1
+            sleep(uniform(3, 7))
+
+    return posts_made
+
+
+# ─── MAIN ─────────────────────────────────────────────────
+
+def run_bot():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s - %(levelname)s - %(message)s",
+        handlers=[
+            logging.FileHandler("/app/logs/cron.log"),
+            logging.StreamHandler(),
+        ],
+    )
+
+    init_db()
+    init_monthly_stats()
+
+    if not X_API_ENABLED:
+        logging.warning("⚠️ X_API_ENABLED=false — modo manual activo, no se publica vía API.")
+        pendientes = contar_pendientes()
+        total = sum(pendientes.values())
+        enviar_alerta_email(
+            asunto=f"📋 DonnieInforms — {total} pendientes de publicar",
+            cuerpo=(
+                f"Modo manual activo (X_API_ENABLED=false), no se intentó publicar vía API.\n\n"
+                f"{_cuerpo_pendientes(pendientes)}"
+            ),
+        )
+        return
+
+    cfg = load_config()
+    sandbox = cfg["twitter"].get("sandbox", False)
+    client  = get_twitter_client(cfg)
+
+    posts_made = get_posts_made_this_month()
+    logging.info(f"📅 Publicaciones este mes: {posts_made}/{MAX_MONTHLY_POSTS}")
+
+    if posts_made >= MAX_MONTHLY_POSTS:
+        logging.warning("⚠️ Límite mensual alcanzado. No se publica nada.")
+        return
+
+    try:
+        posts_made = publicar_leyes(client, sandbox, posts_made)
+        posts_made = publicar_proyectos(client, sandbox, posts_made)
+        posts_made = publicar_noticias(client, sandbox, posts_made)
+    except SaldoAgotadoError as e:
+        logging.error("🚨 Saldo de X API agotado. Abortando sesión.")
+        pendientes = contar_pendientes()
+        enviar_alerta_email(
+            asunto="🚨 DonnieInforms — Saldo de X API agotado",
+            cuerpo=(
+                f"El bot de DonnieInforms no pudo publicar porque la cuenta de X API se quedó sin créditos.\n\n"
+                f"Error: {e}\n\n"
+                f"{_cuerpo_pendientes(pendientes)}\n\n"
+                f"O recargá crédito y reactivá la API poniendo X_API_ENABLED=true:\n"
+                f"https://developer.x.com/en/portal/dashboard\n\n"
+                f"Posts publicados esta sesión: {posts_made}"
+            ),
+        )
+        return
+
+    logging.info(f"🏁 Sesión completada. Total publicado hoy desde bot: {posts_made} posts este mes.")
 
 
 if __name__ == "__main__":

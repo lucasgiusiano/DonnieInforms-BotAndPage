@@ -1,0 +1,58 @@
+# Example CI/CD workflow (sanitized). Copy to .github/workflows/deploy.yml
+#
+# Push to main -> GitHub Actions calls the Coolify REST API -> Coolify rebuilds
+# the container. Path filters skip a service whose folder did not change, and
+# `needs:` enforces the order backend -> frontend (the frontend prerender step
+# fetches content from the backend at container start).
+#
+# Repository secrets required: COOLIFY_URL, COOLIFY_TOKEN
+# Replace the two placeholder UUIDs with your Coolify service UUIDs.
+# (The UUID is inlined on purpose: two ${{ secrets.* }} in one curl URL
+#  produced "Malformed input to a URL function".)
+
+name: Deploy backend + frontend
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy-backend:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.check.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+      - name: Trigger Coolify deploy - backend
+        if: steps.check.outputs.backend == 'true'
+        run: |
+          curl --fail -X POST \
+            "${{ secrets.COOLIFY_URL }}/api/v1/deploy?uuid=<BACKEND_SERVICE_UUID>&force=false" \
+            -H "Authorization: Bearer ${{ secrets.COOLIFY_TOKEN }}"
+      - name: Wait for backend
+        if: steps.check.outputs.backend == 'true'
+        run: sleep 120
+
+  deploy-frontend:
+    runs-on: ubuntu-latest
+    needs: deploy-backend
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+      - name: Trigger Coolify deploy - frontend
+        if: steps.check.outputs.frontend == 'true'
+        run: |
+          curl --fail -X POST \
+            "${{ secrets.COOLIFY_URL }}/api/v1/deploy?uuid=<FRONTEND_SERVICE_UUID>&force=false" \
+            -H "Authorization: Bearer ${{ secrets.COOLIFY_TOKEN }}"

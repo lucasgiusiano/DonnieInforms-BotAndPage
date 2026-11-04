@@ -59,7 +59,7 @@ export default function Header() {
           </div>
         )}
 
-        {/* Search input — ocupa todo el espacio cuando está abierto */}
+        {/* Search input */}
         {searchOpen && (
           <input
             autoFocus
@@ -86,13 +86,16 @@ export default function Header() {
           <nav className="header-nav" style={{display:'none'}}>
             <NavLink to="/" className={({isActive}) => `header-nav-link${isActive ? ' active' : ''}`} end>Inicio</NavLink>
             <NavLink to="/leyes" className={({isActive}) => `header-nav-link${isActive ? ' active' : ''}`}>Leyes</NavLink>
-            <NavLink to="/watch" className={({isActive}) => `header-nav-link${isActive ? ' active' : ''}`}>Estadísticas</NavLink>
+            <NavLink to="/legisladores" className={({isActive}) => `header-nav-link${isActive ? ' active' : ''}`}>Legisladores</NavLink>
+            <NavLink to="/proyectos" className={({isActive}) => `header-nav-link${isActive ? ' active' : ''}`}>Proyectos</NavLink>
+            <NavLink to="/noticias" className={({isActive}) => `header-nav-link${isActive ? ' active' : ''}`}>Noticias</NavLink>
+            {/* CAMBIADO: /watch → /estadisticas */}
+            <NavLink to="/estadisticas" className={({isActive}) => `header-nav-link${isActive ? ' active' : ''}`}>Estadísticas</NavLink>
           </nav>
         )}
 
         {/* Actions */}
         <div style={{display:'flex', alignItems:'center', gap:'4px', flexShrink:0}}>
-          {/* Dark mode toggle */}
           <button
             className="header-search"
             onClick={() => setDarkMode(!darkMode)}
@@ -103,7 +106,6 @@ export default function Header() {
             </span>
           </button>
 
-          {/* Search toggle */}
           <button className="header-search" onClick={handleSearchToggle}>
             <span className="material-symbols-outlined">
               {searchOpen ? 'close' : 'search'}

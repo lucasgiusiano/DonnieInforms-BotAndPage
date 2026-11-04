@@ -1033,6 +1033,11 @@ body {
   padding: 0 16px 24px;
 }
 
+/* Desktop-only layout — oculto en mobile */
+.laws-desktop-layout {
+  display: none;
+}
+
 /* ========================================
    RESPONSIVE — DESKTOP (768px+)
    ======================================== */
@@ -1213,10 +1218,10 @@ body {
 
   /* Laws page on desktop */
   .laws-desktop-layout {
+    display: grid;
     max-width: 1200px;
     margin: 0 auto;
     padding: 0 40px;
-    display: grid;
     grid-template-columns: 220px 1fr;
     gap: 32px;
     align-items: start;

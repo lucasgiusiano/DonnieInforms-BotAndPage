@@ -1,0 +1,11 @@
+# config.yaml - NO subir credenciales reales aquí
+# Usá variables de entorno en producción (Coolify)
+# Este archivo solo sirve como fallback para desarrollo local
+
+twitter:
+  api_key: ""
+  api_secret: ""
+  access_token: ""
+  access_token_secret: ""
+  bearer_token: ""
+  sandbox: true  # Siempre true en local para no publicar accidentalmente

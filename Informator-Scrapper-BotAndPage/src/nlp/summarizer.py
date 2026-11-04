@@ -15,13 +15,14 @@ from database.database import (
     is_file_processed,
     mark_file_as_processed,
 )
+from nlp.research import buscar_contexto
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s | %(levelname)s | summarizer | %(message)s"
 )
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
-GROQ_MODEL = "llama-3.3-70b-versatile"
+GROQ_MODEL = "openai/gpt-oss-120b"
 MAX_TWEET_CHARS = 252
 
 CATEGORIAS_VALIDAS = [
@@ -37,7 +38,19 @@ CATEGORIAS_VALIDAS = [
 ]
 
 
-def generar_analisis_completo(texto):
+def extraer_titulo_ley(texto):
+    """
+    El parser guarda el texto de la ley empezando por el <h1> (ej: 'Ley N° 20500')
+    y el <h2> (la descripción). Tomamos las primeras 2 líneas no vacías: eso ya
+    incluye el número de ley + su descripción, que es lo que necesita el research.
+    """
+    lineas = [l.strip() for l in texto.split("\n") if l.strip()]
+    if not lineas:
+        return None
+    return " — ".join(lineas[:2])
+
+
+def generar_analisis_completo(texto, contexto=None):
     client = Groq(api_key=GROQ_API_KEY)
 
     system_prompt = (
@@ -89,17 +102,34 @@ def generar_analisis_completo(texto):
         "- No inventes hechos, cifras ni consecuencias no mencionadas en el texto.\n"
         "- Si algo no está claro en el texto, mantené cautela en la interpretación.\n"
         "- Las etiquetas deben ser exactamente tres palabras clave simples en minúscula.\n"
-        "- nota_control debe ser string vacío si no hay ambigüedad, nunca null.\n"
+        "- nota_control debe ser string vacío si no hay ambigüedad, nunca null.\n\n"
+        "SOBRE EL CONTEXTO DE INVESTIGACIÓN:\n"
+        "Junto al texto legal puede venir un bloque CONTEXTO INVESTIGADO con hechos "
+        "obtenidos de una búsqueda web previa (reacciones, cifras, precedentes, "
+        "contradicciones entre lo declarado y el gasto real).\n"
+        "- Usá ese contexto para enriquecer el análisis con datos concretos y verificables.\n"
+        "- Priorizá las cifras, contradicciones y precedentes: son la munición que hace que "
+        "el análisis sea útil y no un resumen genérico del texto legal.\n"
+        "- El texto legal es la fuente primaria: si el contexto lo contradice, prevalece la ley.\n"
+        "- Si el contexto dice explícitamente que no encontró información relevante, ignoralo "
+        "y analizá solo con el texto legal. No fuerces conexiones.\n"
+        "- Si el contexto marca algo como especulativo o no confirmado, no lo presentes como "
+        "un hecho establecido.\n"
+        "- Si no viene ningún contexto, analizá normalmente solo con el texto legal.\n"
     )
+
+    user_content = f"TEXTO LEGAL:\n{texto[:8000]}"
+    if contexto:
+        user_content += f"\n\n---\n\nCONTEXTO INVESTIGADO (búsqueda web):\n{contexto}"
 
     try:
         response = client.chat.completions.create(
             model=GROQ_MODEL,
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": texto[:4000]},
+                {"role": "user", "content": user_content},
             ],
-            max_tokens=1200,
+            max_tokens=2000,
             temperature=0.3,
         )
 
@@ -201,7 +231,13 @@ def procesar_leyes_descargadas(carpeta_leyes):
 
             texto = "\n".join(lineas[idx:]).strip()
 
-            resultado = generar_analisis_completo(texto)
+            # Llamada 1: research con browser_search (texto libre).
+            # Si falla, devuelve None y seguimos sin contexto.
+            titulo_ley = extraer_titulo_ley(texto)
+            contexto = buscar_contexto(titulo_ley, tipo="ley") if titulo_ley else None
+
+            # Llamada 2: análisis en JSON (sin tools), enriquecido con el contexto.
+            resultado = generar_analisis_completo(texto, contexto=contexto)
 
             if resultado:
                 insert_summary(

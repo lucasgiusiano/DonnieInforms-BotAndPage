@@ -4,6 +4,7 @@ import LeyCard from "../components/LeyCard";
 import Footer from "../components/Footer";
 import AdBanner from "../components/AdBanner";
 import KofiWidget from "../components/KofiWidget";
+import NewsletterSection from "../components/NewsletterSection";
 import { useNavigate } from "react-router-dom";
 
 // Cada cuántas leyes insertar un ad en mobile
@@ -104,6 +105,7 @@ export default function Home() {
                 <span className="material-symbols-outlined">expand_more</span>
                 Ver todas las leyes
               </button>
+              <NewsletterSection />
             </>
           )}
         </main>
@@ -158,7 +160,7 @@ export default function Home() {
               className="btn-primary"
               style={{ background: "var(--accent)", color: "var(--primary)", width: "100%", justifyContent: "center" }}
             >
-              @DonnieInforms
+              @donnieinforms
             </a>
           </div>
         </aside>
